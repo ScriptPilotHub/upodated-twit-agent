@@ -1,0 +1,105 @@
+# MoonSteps Twitter Agent
+
+Autonomous Twitter/X growth agent for @MoonstepsCo.
+
+## What it does
+
+- Generates and posts 10 scheduled posts per day in your brand voice
+- Scans 118 seed accounts + a self-growing discovered list every 30 minutes for reply opportunities
+- Runs a voice check on every post (no em dashes, no banned words, no AI tells)
+- Enforces deduplication so it never repeats itself within 14 days
+- Posts real connected threads (not disconnected tweets)
+- Tracks engagement at 1h / 6h / 24h on everything it posts
+- Grows the target account database automatically every night
+- Generates a weekly performance report every Sunday
+- Keeps a human in the loop via an approval queue (ON by default)
+
+## Setup
+
+1. Push this folder to a GitHub repo
+2. Create a Railway project from that repo
+3. Add a Redis database to the Railway project
+4. Set environment variables (see `.env.example`):
+   - All 5 Twitter/X credentials
+   - `ANTHROPIC_API_KEY`
+   - `REDIS_URL` (Railway provides this automatically)
+   - `CONTROL_SECRET` — pick a long random string
+   - `APPROVAL_MODE=true` (keep this on)
+5. Deploy
+
+## How approval works (IMPORTANT)
+
+By default `APPROVAL_MODE=true`, so nothing posts until you approve it.
+Content waits in a queue. You approve through the control server endpoints:
+
+**See what's waiting:**
+```
+GET https://your-app.up.railway.app/pending?key=YOUR_CONTROL_SECRET
+```
+
+**Approve everything queued:**
+```
+POST https://your-app.up.railway.app/approve-all?key=YOUR_CONTROL_SECRET
+```
+
+**Approve one item:**
+```
+POST https://your-app.up.railway.app/approve/ITEM_ID?key=YOUR_CONTROL_SECRET
+```
+
+**Reject one item:**
+```
+POST https://your-app.up.railway.app/reject/ITEM_ID?key=YOUR_CONTROL_SECRET
+```
+
+**Check database growth:**
+```
+GET https://your-app.up.railway.app/stats?key=YOUR_CONTROL_SECRET
+```
+
+Approved items post within 2 minutes (the approval processor runs every 2 min).
+Anything not approved within 4 hours expires and is removed.
+
+When you set up email later, the email handler just needs to call the same
+`approveAll()` / `approveById()` functions in `agent/approvals.js`.
+
+## Turning off approval (NOT recommended early on)
+
+Setting `APPROVAL_MODE=false` makes Tier 1 content post automatically.
+Replies to accounts with 10k+ followers still always require approval.
+
+Strong advice: leave approval ON, at least for the first month. Fully
+automated posting and replying at volume is the pattern X's spam systems
+flag. The human-approval step is your main protection against suspension.
+
+## Posting phases (automatic ramp)
+
+The agent protects a new account by starting slow, then ramping up:
+
+- **Launch phase (days 1-14):** 7 posts/day, spread 2 hours apart
+- **Ramp phase (day 15+):** 16 posts/day
+
+It records its launch date on first boot and switches automatically. No
+manual step. Check or control the phase through the server:
+
+```
+GET  /phase?key=YOUR_SECRET          # see current phase + days until ramp
+POST /ramp-now?key=YOUR_SECRET       # skip the wait, go to 16/day now
+POST /extend-launch?key=YOUR_SECRET  # stay at 7/day for another 14 days
+```
+
+To change the volumes or the 14-day timing, edit `LAUNCH_PHASE_TIMES`,
+`RAMP_PHASE_TIMES`, and `RAMP_AFTER_DAYS` at the top of `agent/scheduler.js`.
+
+## File map
+
+- `index.js` — entry point, starts scheduler + control server
+- `agent/scheduler.js` — all cron jobs
+- `agent/poster.js` — post generation, voice check, dedup, threads
+- `agent/replies.js` — reply scanning + account discovery engine
+- `agent/approvals.js` — approval queue processor
+- `agent/engagement.js` — engagement metric polling
+- `agent/reports.js` — weekly performance report
+- `agent/state.js` — all Redis state (logs, queues, dedup, tracking)
+- `agent/voice-check.js` — banned words + AI-tone check
+- `agent/server.js` — HTTP control endpoints + Railway keepalive
